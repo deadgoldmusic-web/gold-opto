@@ -41,9 +41,23 @@ make_component() { # <name> <source bundle> <install location>
   mkdir -p "$WORK/root-$name"
   ditto "$src" "$WORK/root-$name/$(basename "$src")"
   sign_bundle "$WORK/root-$name/$(basename "$src")"
-  pkgbuild --analyze --root "$WORK/root-$name" "$WORK/$name.plist"
-  # never "relocate" into an old copy somewhere else on disk
-  /usr/libexec/PlistBuddy -c "Set :0:BundleIsRelocatable false" "$WORK/$name.plist"
+  # Component plist written explicitly: install exactly where we say, and never
+  # "relocate" into an old copy found somewhere else on the disk.
+  cat > "$WORK/$name.plist" <<PLIST
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<array>
+  <dict>
+    <key>BundleHasStrictIdentifier</key><false/>
+    <key>BundleIsRelocatable</key><false/>
+    <key>BundleIsVersionChecked</key><false/>
+    <key>BundleOverwriteAction</key><string>upgrade</string>
+    <key>RootRelativeBundlePath</key><string>$(basename "$src")</string>
+  </dict>
+</array>
+</plist>
+PLIST
   pkgbuild --root "$WORK/root-$name" --component-plist "$WORK/$name.plist" \
            --identifier "$IDENT.$name" --version "$VERSION" \
            --install-location "$loc" "$WORK/$name.pkg"
