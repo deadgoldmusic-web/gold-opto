@@ -1,0 +1,137 @@
+name: Build & package
+
+# Builds Gold Opto on macOS (universal), Windows (x64) and Linux, runs the DSP
+# test + pluginval, and produces customer-ready installers:
+#   macOS:   "Gold Opto <ver> Installer.pkg"
+#   Windows: "Gold Opto <ver> Setup.exe"
+#   Linux:   tar.gz (VST3 + standalone)
+# Push a tag like v1.0.0 to also publish them on a GitHub Release.
+
+on:
+  push:
+    branches: [ main ]
+    tags: [ 'v*' ]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { name: macOS,   os: macos-14 }
+          - { name: Windows, os: windows-2022 }
+          - { name: Linux,   os: ubuntu-22.04 }
+    runs-on: ${{ matrix.os }}
+    name: ${{ matrix.name }}
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Version
+        id: ver
+        shell: bash
+        run: |
+          if [[ "$GITHUB_REF" == refs/tags/v* ]]; then v="${GITHUB_REF#refs/tags/v}"; else v="$(sed -n 's/^project(GoldOpto VERSION \([0-9.]*\).*/\1/p' CMakeLists.txt)"; fi
+          echo "version=$v" >> "$GITHUB_OUTPUT"
+
+      - name: Linux dependencies
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libasound2-dev libfreetype-dev libx11-dev libxext-dev libxrandr-dev \
+            libxinerama-dev libxcursor-dev libfontconfig1-dev libgl1-mesa-dev xvfb
+
+      - name: Cache JUCE download
+        uses: actions/cache@v4
+        with:
+          path: build/_deps
+          key: deps-${{ runner.os }}-${{ hashFiles('CMakeLists.txt') }}
+
+      - name: Configure
+        shell: bash
+        run: cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
+
+      - name: Build
+        shell: bash
+        run: cmake --build build --config Release --parallel 4
+
+      - name: DSP test
+        shell: bash
+        run: ctest --test-dir build -C Release --output-on-failure
+
+      - name: pluginval (VST3)
+        shell: bash
+        run: |
+          VST3="build/GoldOpto_artefacts/Release/VST3/Gold Opto.vst3"
+          case "$RUNNER_OS" in
+            macOS)   curl -sSL -o pv.zip https://github.com/Tracktion/pluginval/releases/latest/download/pluginval_macOS.zip; unzip -q pv.zip; PV=pluginval.app/Contents/MacOS/pluginval ;;
+            Windows) curl -sSL -o pv.zip https://github.com/Tracktion/pluginval/releases/latest/download/pluginval_Windows.zip; unzip -q pv.zip; PV=./pluginval.exe ;;
+            Linux)   curl -sSL -o pv.zip https://github.com/Tracktion/pluginval/releases/latest/download/pluginval_Linux.zip; unzip -q pv.zip; PV="xvfb-run -a ./pluginval" ;;
+          esac
+          $PV --strictness-level 10 --validate-in-process --timeout-ms 600000 "$VST3"
+
+      - name: auval (AU)
+        if: runner.os == 'macOS'
+        run: |
+          mkdir -p ~/Library/Audio/Plug-Ins/Components
+          cp -R "build/GoldOpto_artefacts/Release/AU/Gold Opto.component" ~/Library/Audio/Plug-Ins/Components/
+          killall -9 AudioComponentRegistrar || true
+          auval -v aufx GOpt Dgld
+
+      # ---------------- installers ----------------
+      - name: macOS installer (.pkg)
+        if: runner.os == 'macOS'
+        env:
+          DG_APP_SIGN_ID:       ${{ secrets.DG_APP_SIGN_ID }}
+          DG_INSTALLER_SIGN_ID: ${{ secrets.DG_INSTALLER_SIGN_ID }}
+          DG_NOTARY_APPLE_ID:   ${{ secrets.DG_NOTARY_APPLE_ID }}
+          DG_NOTARY_TEAM_ID:    ${{ secrets.DG_NOTARY_TEAM_ID }}
+          DG_NOTARY_PASSWORD:   ${{ secrets.DG_NOTARY_PASSWORD }}
+          MAC_CERTS_P12:        ${{ secrets.MAC_CERTS_P12 }}
+          MAC_CERTS_PASSWORD:   ${{ secrets.MAC_CERTS_PASSWORD }}
+        run: |
+          if [[ -n "$MAC_CERTS_P12" ]]; then
+            echo "$MAC_CERTS_P12" | base64 --decode > certs.p12
+            security create-keychain -p ci build.keychain
+            security default-keychain -s build.keychain
+            security unlock-keychain -p ci build.keychain
+            security import certs.p12 -k build.keychain -P "$MAC_CERTS_PASSWORD" -T /usr/bin/codesign -T /usr/bin/productsign -T /usr/bin/productbuild
+            security set-key-partition-list -S apple-tool:,apple: -s -k ci build.keychain
+            rm certs.p12
+          fi
+          packaging/mac/build_pkg.sh build/GoldOpto_artefacts/Release "${{ steps.ver.outputs.version }}" dist
+
+      - name: Windows installer (Setup.exe)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          if (-not (Get-Command iscc -ErrorAction SilentlyContinue)) { choco install innosetup -y --no-progress }
+          $iscc = (Get-Command iscc -ErrorAction SilentlyContinue).Source
+          if (-not $iscc) { $iscc = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe" }
+          & $iscc "/DAppVersion=${{ steps.ver.outputs.version }}" "/DArtefacts=$PWD\build\GoldOpto_artefacts\Release" "/DOutDir=$PWD\dist" packaging\windows\GoldOpto.iss
+
+      - name: Linux archive
+        if: runner.os == 'Linux'
+        run: |
+          mkdir -p "dist/Gold Opto/Dead Gold Plugins"
+          cp -R "build/GoldOpto_artefacts/Release/VST3/Gold Opto.vst3" "dist/Gold Opto/Dead Gold Plugins/"
+          cp "build/GoldOpto_artefacts/Release/Standalone/Gold Opto" "dist/Gold Opto/"
+          cp packaging/linux/install.sh "dist/Gold Opto/"
+          tar -C dist -czf "dist/Gold Opto ${{ steps.ver.outputs.version }} Linux.tar.gz" "Gold Opto"
+          rm -rf "dist/Gold Opto"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: GoldOpto-${{ matrix.name }}
+          path: dist/*
+
+      - name: Publish release
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: softprops/action-gh-release@v2
+        with:
+          files: dist/*

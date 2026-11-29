@@ -1,0 +1,28 @@
+<?xml version="1.0" encoding="utf-8"?>
+<installer-gui-script minSpecVersion="2">
+    <title>Gold Opto by Dead Gold Plugins</title>
+    <welcome file="welcome.html" mime-type="text/html"/>
+    <options customize="allow" require-scripts="false" hostArchitectures="arm64,x86_64"/>
+    <domains enable_localSystem="true"/>
+    <os-version min="10.13"/>
+
+    <choices-outline>
+        <line choice="vst3"/>
+        <line choice="au"/>
+        <line choice="standalone"/>
+    </choices-outline>
+
+    <choice id="vst3" title="VST3 Plug-in" description="For Ableton Live, Cubase, Studio One, FL Studio, Reaper, Bitwig…">
+        <pkg-ref id="com.deadgoldplugins.goldopto.vst3"/>
+    </choice>
+    <choice id="au" title="Audio Unit (AU)" description="For Logic Pro, GarageBand, Ableton Live, Reaper…">
+        <pkg-ref id="com.deadgoldplugins.goldopto.au"/>
+    </choice>
+    <choice id="standalone" title="Standalone App" description="Use Gold Opto without a DAW.">
+        <pkg-ref id="com.deadgoldplugins.goldopto.standalone"/>
+    </choice>
+
+    <pkg-ref id="com.deadgoldplugins.goldopto.vst3" version="@VERSION@">vst3.pkg</pkg-ref>
+    <pkg-ref id="com.deadgoldplugins.goldopto.au" version="@VERSION@">au.pkg</pkg-ref>
+    <pkg-ref id="com.deadgoldplugins.goldopto.standalone" version="@VERSION@">standalone.pkg</pkg-ref>
+</installer-gui-script>
