@@ -4,7 +4,10 @@
 //
 //  Signal flow (per sample):
 //
-//   in ──┬──────────────────────────────────────────────────────┐ (dry)
+//   in ─► VOCAL RIDER ─► AI MULTIBAND (4 bands) ─► x
+//   (the dry tap for MIX/POWER is the untouched input; everything below uses x)
+//
+//   x  ──┬──────────────────────────────────────────────────────┐ (dry)
 //        │                                                      │
 //        ├─► HF-emphasis shelf ─► stereo-linked peak detector   │
 //        │        (sidechain only)          │                   │
@@ -22,72 +25,12 @@
 
 #include <algorithm>
 #include <cmath>
+#include "DSPUtils.h"
+#include "VocalRider.h"
+#include "AIMultiband.h"
 
 namespace deadgold
 {
-
-// -----------------------------------------------------------------------------
-// Utilities
-// -----------------------------------------------------------------------------
-inline float dbToGain (float db) noexcept { return std::exp (db * 0.11512925464970228f); } // ln(10)/20
-inline float gainToDb (float g)  noexcept { return 20.0f * std::log10 (std::max (g, 1.0e-9f)); }
-
-/// Coefficient for a one-pole filter reaching ~63% of a step in `ms` milliseconds.
-inline float onePoleCoeff (double ms, double sampleRate) noexcept
-{
-    if (ms <= 0.0) return 1.0f;
-    return (float) (1.0 - std::exp (-1.0 / (ms * 0.001 * sampleRate)));
-}
-
-/// One-pole parameter smoother. Snaps exactly onto the target once it is
-/// close enough, so values like MIX = 0 or OUTPUT = 0 dB become exact.
-struct Smoother
-{
-    float coeff = 1.0f, current = 0.0f, target = 0.0f;
-
-    void setTime (double ms, double sr) noexcept { coeff = onePoleCoeff (ms, sr); }
-    void reset (float v) noexcept               { current = target = v; }
-    void setTarget (float v) noexcept           { target = v; }
-
-    float next() noexcept
-    {
-        if (current != target)
-        {
-            current += coeff * (target - current);
-            if (std::abs (target - current) < 1.0e-6f)
-                current = target;
-        }
-        return current;
-    }
-};
-
-/// RBJ biquad, transposed direct form II.
-struct Biquad
-{
-    float b0 = 1, b1 = 0, b2 = 0, a1 = 0, a2 = 0;
-    float z1 = 0, z2 = 0;
-
-    void setHighPass (double freq, double q, double sr) noexcept
-    {
-        const double w0 = 2.0 * 3.14159265358979323846 * freq / sr;
-        const double cw = std::cos (w0), alpha = std::sin (w0) / (2.0 * q);
-        const double a0 = 1.0 + alpha;
-        b0 = (float) (((1.0 + cw) * 0.5) / a0);
-        b1 = (float) (-(1.0 + cw) / a0);
-        b2 = b0;
-        a1 = (float) ((-2.0 * cw) / a0);
-        a2 = (float) ((1.0 - alpha) / a0);
-    }
-    void reset() noexcept { z1 = z2 = 0; }
-
-    float process (float x) noexcept
-    {
-        const float y = b0 * x + z1;
-        z1 = b1 * x - a1 * y + z2;
-        z2 = b2 * x - a2 * y;
-        return y;
-    }
-};
 
 // -----------------------------------------------------------------------------
 // Opto cell: T4B-style electro-luminescent panel + photoresistor behaviour.
@@ -196,6 +139,9 @@ public:
         float tube          = 50.0f; // 0..100
         float outputDb      = 0.0f;  // -24..+24
         bool  power         = true;
+
+        VocalRider::Settings  rider;   // on, target, range, speed
+        AIMultiband::Settings ai;      // on, amount, band levels, crossovers
     };
 
     // ---------------------------------------------------------------------
@@ -214,6 +160,8 @@ public:
 
         for (auto& f : hf) f.setHighPass (kHfShelfHz, 0.7071, sr);
         cell.prepare (sr);
+        rider.prepare (sr);
+        multiband.prepare (sr);
         setParams (params);
         reset();
     }
@@ -234,6 +182,8 @@ public:
         dcX[0] = dcX[1] = dcY[0] = dcY[1] = 0.0f;
         outMs = 0.0f;
         cell.reset();
+        rider.reset();
+        multiband.reset();
     }
 
     void setParams (const Params& p) noexcept
@@ -246,21 +196,11 @@ public:
         sTube.setTarget (std::clamp (p.tube, 0.0f, 100.0f) * 0.01f);
         sOut.setTarget (std::clamp (p.outputDb, -24.0f, 24.0f));
         sMode.setTarget (p.limit ? 1.0f : 0.0f);
+        rider.set (p.rider);
+        multiband.set (p.ai);
     }
 
     // ---------------------------------------------------------------------
-    /// Soft-knee gain computer. `overDb` = level relative to threshold.
-    /// Returns positive gain reduction in dB.
-    static float softKneeGR (float overDb, float ratio, float kneeDb) noexcept
-    {
-        const float slope = 1.0f - 1.0f / ratio;
-        const float half  = 0.5f * kneeDb;
-        if (overDb <= -half) return 0.0f;
-        if (overDb >=  half) return slope * overDb;
-        const float x = overDb + half;
-        return slope * x * x / (2.0f * kneeDb);
-    }
-
     /// Static (steady-state) GR for a detector level in dBFS.
     /// `limitBlend` 0 = Compress, 1 = Limit (intermediate values = crossfade).
     static float staticGainReductionDb (float detectorDb, float peakReduction, float limitBlend) noexcept
@@ -293,9 +233,15 @@ public:
             const float outDb  = sOut.next();
             const float mode   = sMode.next();
 
+            // --- Vocal Rider (mono-linked) then AI Multiband ---
+            const float rideG = rider.next (stereo ? 0.5f * (dryL + dryR) : dryL);
+            float xL = dryL * rideG;
+            float xR = dryR * rideG;
+            multiband.process (xL, xR, stereo);
+
             // --- sidechain: HF emphasis shelf = x + k * HP(x) ---
-            const float scL = dryL + hfK * hf[0].process (dryL);
-            const float scR = stereo ? dryR + hfK * hf[1].process (dryR) : scL;
+            const float scL = xL + hfK * hf[0].process (xL);
+            const float scR = stereo ? xR + hfK * hf[1].process (xR) : scL;
 
             // --- stereo-linked peak-ish detector (0.5 ms / 20 ms) ---
             const float d = std::max (std::abs (scL), std::abs (scR));
@@ -308,8 +254,8 @@ public:
 
             // --- compressed + makeup ---
             const float g = dbToGain (makeup - gr);
-            float wetL = dryL * g;
-            float wetR = dryR * g;
+            float wetL = xL * g;
+            float wetR = xR * g;
 
             // --- tube stage (distortion component is DC-blocked; linear path untouched) ---
             if (tube > 0.0f)
@@ -354,6 +300,8 @@ public:
     float getGainReductionDb() const noexcept { return meterGrDb; }
     float getOutputRmsDb() const noexcept     { return 10.0f * std::log10 (outMs + 1.0e-12f) + 3.0103f; } // sine-referenced
     const OptoCell& getCell() const noexcept  { return cell; }
+    const VocalRider& getRider() const noexcept       { return rider; }
+    const AIMultiband& getMultiband() const noexcept  { return multiband; }
     double getSampleRate() const noexcept     { return sr; }
 
 private:
@@ -389,6 +337,8 @@ private:
     Smoother sPeak, sGain, sMix, sHfK, sTube, sOut, sMode;
     Biquad   hf[2];
     OptoCell cell;
+    VocalRider rider;
+    AIMultiband multiband;
 
     float env = 0.0f, envAttack = 1.0f, envRelease = 1.0f;
     float dcX[2] {}, dcY[2] {}, dcR = 0.999f;

@@ -1,6 +1,8 @@
 // Gold Opto DSP test — no JUCE needed.
 //   g++ -std=c++17 -O2 -I../Source tests/test_dsp.cpp -o test_dsp && ./test_dsp
 #include "dsp/GoldOptoDSP.h"
+using deadgold::VocalRider;
+using deadgold::AIMultiband;
 #include <cstdio>
 #include <cstring>
 #include <vector>
@@ -45,6 +47,7 @@ static void releaseTest (double holdSec, std::vector<float>& trace, float& grAtE
     GoldOptoDSP dsp;
     GoldOptoDSP::Params p;
     p.peakReduction = 50; p.gainDb = 0; p.tube = 0; p.mixPercent = 100;
+    p.rider.on = false; p.ai.on = false; // isolate the opto cell
     dsp.setParams (p);
     dsp.prepare (kSR);
 
@@ -109,6 +112,7 @@ static void mixTransparency()
     GoldOptoDSP dsp;
     GoldOptoDSP::Params p;
     p.peakReduction = 100; p.gainDb = 40; p.tube = 100; p.hfEmphasis = 100; p.limit = true;
+    p.rider.on = true; p.rider.rangeDb = 12; p.ai.on = true; p.ai.amount = 100; p.ai.bandLevelDb[3] = 12;
     p.mixPercent = 0; p.outputDb = 0;
     dsp.setParams (p);
     dsp.prepare (kSR);
@@ -156,11 +160,110 @@ static void mixTransparency()
     check (maxStep < 0.02f, "POWER switching is click-free");
 }
 
+
+static float sineRmsDb (const std::vector<float>& x, size_t from, size_t to)
+{
+    double acc = 0; for (size_t i = from; i < to; ++i) acc += (double) x[i] * x[i];
+    return (float) (10.0 * std::log10 (acc / (double) (to - from) + 1e-20) + 3.0103);
+}
+
+static void vocalRiderTest()
+{
+    std::printf ("\n=== VOCAL RIDER (target -18 dBFS RMS, range 12 dB, speed 50) ===\n");
+    std::printf ("  input level | ride gain | output level\n");
+    bool allOk = true;
+    for (float inDb : { -36.0f, -30.0f, -24.0f, -18.0f, -12.0f, -8.0f })
+    {
+        VocalRider r; VocalRider::Settings s; s.targetDb = -18; s.rangeDb = 12; s.speed = 50;
+        r.set (s); r.prepare (kSR);
+        const float amp = deadgold::dbToGain (inDb);
+        const int N = (int) (4.0 * kSR);
+        std::vector<float> out (N);
+        for (int i = 0; i < N; ++i)
+        {
+            const float x = amp * (float) std::sin (2 * kPi * 440.0 * i / kSR);
+            out[i] = x * r.next (x);
+        }
+        const float outDb = sineRmsDb (out, N - 48000, N);
+        const float expect = std::clamp (-18.0f, inDb - 12.0f, inDb + 12.0f);
+        allOk &= std::abs (outDb - expect) < 1.0f;
+        std::printf ("  %8.1f dB | %+7.2f dB | %8.2f dB\n", inDb, r.getRideDb(), outDb);
+    }
+    check (allOk, "rider lands every level within 1 dB of target (or at the range limit)");
+
+    // Gate: silence after singing must not be pumped up
+    VocalRider r; VocalRider::Settings s; s.rangeDb = 12; r.set (s); r.prepare (kSR);
+    for (int i = 0; i < (int) (5 * kSR); ++i) { float x = 0.05f * (float) std::sin (2 * kPi * 440.0 * i / kSR); r.next (x); }
+    const float before = r.getRideDb();
+    for (int i = 0; i < (int) (3 * kSR); ++i) r.next (1.0e-4f * (float) std::sin (2 * kPi * 440.0 * i / kSR)); // -80 dBFS room noise
+    std::printf ("  ride gain while singing %.2f dB, after 3 s of -80 dBFS noise %.2f dB\n", before, r.getRideDb());
+    check (std::abs (r.getRideDb() - before) < 0.5f, "rider holds during pauses (does not boost noise)");
+}
+
+static void aiMultibandTest()
+{
+    std::printf ("\n=== AI MULTIBAND ===\n");
+    // 1) Perfect reconstruction: with AMOUNT 0 and trims at 0 the output equals the input.
+    {
+        AIMultiband mb; AIMultiband::Settings s; s.amount = 0; mb.set (s); mb.prepare (kSR);
+        unsigned seed = 1; double maxErr = 0;
+        for (int i = 0; i < 48000; ++i)
+        {
+            seed = seed * 1664525u + 1013904223u;
+            const float x = ((seed >> 8) / 16777216.0f) * 2 - 1;
+            float l = x, r = -x; mb.process (l, r, true);
+            maxErr = std::max (maxErr, (double) std::abs (l - x));
+        }
+        std::printf ("  AMOUNT 0, white noise: max |out-in| = %.3g\n", maxErr);
+        check (maxErr == 0.0, "idle engine is bit-transparent (no phase change, no latency)");
+    }
+    // 2) Band level trims hit the right band.
+    {
+        AIMultiband mb; AIMultiband::Settings s; s.amount = 0; s.bandLevelDb[3] = 6.0f; mb.set (s); mb.prepare (kSR);
+        const int N = 48000; std::vector<float> hi (N), lo (N);
+        for (int i = 0; i < N; ++i)
+        {
+            float a = 0.1f * (float) std::sin (2 * kPi * 12000.0 * i / kSR), b = a;
+            mb.process (a, b, false); hi[i] = a;
+            float c = 0.1f * (float) std::sin (2 * kPi * 400.0 * i / kSR), d = c;
+            lo[i] = c; (void) d;
+        }
+        AIMultiband mb2; mb2.set (s); mb2.prepare (kSR);
+        for (int i = 0; i < N; ++i) { float c = 0.1f * (float) std::sin (2 * kPi * 400.0 * i / kSR), d = c; mb2.process (c, d, false); lo[i] = c; }
+        const float hiDb = sineRmsDb (hi, N / 2, N) + 20.0f, loDb = sineRmsDb (lo, N / 2, N) + 20.0f;
+        std::printf ("  HIGH +6 dB: 12 kHz tone %+.2f dB, 400 Hz tone %+.2f dB\n", hiDb, loDb);
+        check (hiDb > 4.5f && std::abs (loDb) < 0.3f, "HIGH level knob boosts the highs and leaves the mids alone");
+    }
+    // 3) The AI reacts: a boomy, peaky low end gets controlled; AMOUNT 0 leaves it alone.
+    for (float amount : { 0.0f, 50.0f, 100.0f })
+    {
+        AIMultiband mb; AIMultiband::Settings s; s.amount = amount; mb.set (s); mb.prepare (kSR);
+        const int N = (int) (6 * kSR);
+        std::vector<float> out (N);
+        float maxGr[4] = {};
+        for (int i = 0; i < N; ++i)
+        {
+            const double t = i / kSR;
+            if (i > N - (int) (2 * kSR))
+                for (int b = 0; b < 4; ++b) maxGr[b] = std::max (maxGr[b], mb.getMeter (b).grDb);
+            const float burst = (std::fmod (t, 0.5) < 0.12) ? 0.7f : 0.08f;   // punchy 80 Hz hits
+            float x = burst * (float) std::sin (2 * kPi * 80.0 * t) + 0.1f * (float) std::sin (2 * kPi * 900.0 * t);
+            float y = x; mb.process (x, y, false); out[i] = x;
+        }
+        std::printf ("  AMOUNT %3.0f: GR on a bass hit  LOW %5.2f  LO-MID %5.2f  HI-MID %5.2f  HIGH %5.2f dB   (low ratio %.1f:1, AI gain %+.1f dB)\n",
+                     amount, maxGr[0], maxGr[1], maxGr[2], maxGr[3], mb.getMeter (0).ratio, mb.getMeter (0).aiGainDb);
+        if (amount == 0.0f)   check (maxGr[0] == 0.0f, "AMOUNT 0 = no compression");
+        if (amount == 100.0f) check (maxGr[0] > 3.0f && maxGr[0] > 2 * maxGr[2], "AI compresses the band that is misbehaving (LOW), not the others");
+    }
+}
+
 int main()
 {
     std::printf ("Gold Opto DSP test — Dead Gold Plugins\n");
     printStaticCurve();
     printRelease();
+    vocalRiderTest();
+    aiMultibandTest();
     mixTransparency();
     std::printf ("\n%s (%d failure%s)\n", failures ? "SOME TESTS FAILED" : "ALL TESTS PASSED", failures, failures == 1 ? "" : "s");
     return failures ? 1 : 0;

@@ -51,7 +51,8 @@ juce_add_plugin(GoldOpto
 
 target_sources(GoldOpto PRIVATE
     Source/PluginProcessor.cpp
-    Source/PluginEditor.cpp)
+    Source/PluginEditor.cpp
+    Source/TopUnit.cpp)
 
 target_include_directories(GoldOpto PRIVATE Source)
 
@@ -76,4 +77,14 @@ if(GOLDOPTO_BUILD_TESTS)
     add_executable(GoldOptoDSPTest tests/test_dsp.cpp)
     target_include_directories(GoldOptoDSPTest PRIVATE Source)
     add_test(NAME GoldOptoDSPTest COMMAND GoldOptoDSPTest)
+endif()
+
+# ---- Dev-only GUI snapshot tool (off by default) ------------------------------
+option(GOLDOPTO_BUILD_SNAPSHOT "Build the GUI snapshot dev tool" OFF)
+if(GOLDOPTO_BUILD_SNAPSHOT)
+    add_executable(GoldOptoSnapshot tools/snapshot.cpp)
+    # reuse the plugin's compiled shared code, with the same JUCE include paths and defines
+    target_include_directories(GoldOptoSnapshot PRIVATE Source $<TARGET_PROPERTY:GoldOpto,INCLUDE_DIRECTORIES>)
+    target_compile_definitions(GoldOptoSnapshot PRIVATE $<TARGET_PROPERTY:GoldOpto,COMPILE_DEFINITIONS>)
+    target_link_libraries(GoldOptoSnapshot PRIVATE GoldOpto)
 endif()

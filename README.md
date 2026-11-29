@@ -2,7 +2,12 @@
 
 ![Gold Opto](docs/screenshot.png)
 
-An optical leveling amplifier in the classic T4B style, with parallel MIX, sidechain HF emphasis and a triode-flavoured output stage.
+A gold-plated, two-unit rack processor:
+
+- **Top unit:** an **AI Multiband** compressor (Low / Low-Mid / High-Mid / High) and a **Vocal Rider**, with a real-time **Map Meter**.
+- **Bottom unit:** an optical leveling amplifier in the classic T4B style, with parallel MIX, sidechain HF emphasis and a triode-flavoured output stage.
+
+Signal flow: input → Vocal Rider → AI Multiband → opto → tube → MIX → output. Zero latency throughout.
 Formats: **VST3, AU, Standalone**. Platforms: **macOS 10.13 → current (Apple Silicon + Intel, universal)**, **Windows 10/11 x64**, Linux.
 
 ## For your customers: installing (no code)
@@ -52,7 +57,12 @@ On macOS you can add `-G Xcode`; on Windows the Visual Studio 2022 generator is 
 ```bash
 g++ -std=c++17 -O2 -ISource tests/test_dsp.cpp -o test_dsp && ./test_dsp
 ```
-It prints the static curve, compares the release after a 0.1 s and a 4 s hold, and checks that MIX 0 % and POWER off are bit-identical to the input.
+It prints the static curve and compares the release after a 0.1 s and a 4 s hold. It also checks that:
+- MIX 0 % and POWER off are bit-identical to the input, and POWER switching doesn't click;
+- the Vocal Rider lands every input level on target and holds during pauses;
+- the idle AI engine is bit-transparent;
+- each band level knob only moves its own band;
+- the AI compresses the band that is misbehaving and leaves the others alone.
 
 ## Controls
 
@@ -68,7 +78,42 @@ It prints the static curve, compares the release after a 0.1 s and a 4 s hold, a
 | POWER | on/off | Bypass with a 20 ms crossfade |
 | METER | GR / +10 / +4 | VU ballistics. Output +10: 0 VU = −12 dBFS RMS; Output +4: 0 VU = −18 dBFS RMS |
 
-Double-click any knob to reset it. Drag the window corner to resize the GUI from 50 % to 200 %.
+Double-click any knob to reset it. Drag the window corner to resize the GUI from 50 % to 200 % (it opens at 90 % so it fits a 13" laptop screen).
+
+## AI Multiband and Vocal Rider (top unit)
+
+| Control | Range | Notes |
+|---|---|---|
+| AI on/off | toggle | Bypasses the multiband with a 30 ms crossfade |
+| AI AMOUNT | 0–100 % (50) | 0 = transparent, 100 = full adaptive control |
+| LOW / LO-MID / HI-MID / HIGH | ±12 dB (0) | Band levels, applied on top of the AI |
+| Crossovers | 40–400 Hz / 300 Hz–3 kHz / 2–12 kHz | Drag the gold diamonds on the Map Meter; double-click to reset. Automatable |
+| RIDE on/off | toggle | Vocal Rider |
+| TARGET | −40 to −6 dBFS RMS (−18) | The level the rider aims for |
+| RANGE | 0–12 dB (6) | Maximum fader movement, up or down |
+| SPEED | slow (≈2 s) to fast (≈50 ms) | How quickly the fader rides |
+
+**How the "AI" works.** It is an adaptive analysis engine, not a trained neural network. If you market it as AI, describe it accurately, as adaptive or intelligent processing. Each band keeps measuring its own loudness, its typical peak level and its crest factor, plus its share of the overall tonal balance. From those it sets, continuously:
+- a **threshold** under that band's typical peaks;
+- a **ratio** from 1:1 to 5:1 (peakier bands get more control);
+- **attack and release** (per-band defaults, slowed down for transient material);
+- **auto makeup**;
+- a gentle **tonal-balance correction** (±6 dB) toward a vocal-friendly balance.
+
+For the first 1.5 s it learns faster; the Map Meter shows *AI LEARNING* while it does.
+
+**Zero-latency design.** Detection uses clean Linkwitz-Riley 24 dB/oct band splits. The gain is applied by a minimum-phase dynamic EQ (low shelf, two bells, high shelf). At 0 dB that EQ is mathematically the identity, so when the AI has nothing to do, the output is bit-identical to the input.
+
+**Vocal Rider.** It measures loudness over a 60 ms window (rumble below 100 Hz ignored) and moves a virtual fader toward TARGET, never further than ±RANGE. It holds still in pauses, on breaths and room noise, and while notes decay, so silence never gets pumped up.
+
+**Map Meter.** In real time it shows:
+- the input spectrum (grey) and output spectrum (gold);
+- the four band zones, each with its live gain reduction (GR bar) and AI gain;
+- the exact EQ curve the AI is applying right now;
+- the crossovers;
+- a scrolling history of the rider's moves.
+
+Beside it, the **Rider fader** moves with the rider, next to an input meter showing the target and the working window.
 
 ## Opto model (`Source/dsp/GoldOptoDSP.h`)
 - Stereo-linked peak detector (0.5 ms / 20 ms) on the HF-emphasized sidechain → soft-knee static curve.

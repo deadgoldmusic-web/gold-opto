@@ -12,20 +12,6 @@ namespace
         return Font (FontOptions (size, bold ? Font::bold : Font::plain)).withExtraKerningFactor (kerning);
     }
 
-    void drawScrew (Graphics& g, Point<float> c, float r, float angle)
-    {
-        g.setGradientFill (ColourGradient (Colour (0xffeeeeea), c.x - r, c.y - r, Colour (0xff8d8c87), c.x + r, c.y + r, false));
-        g.fillEllipse (c.x - r, c.y - r, 2 * r, 2 * r);
-        g.setColour (Colour (0xff6b6a66));
-        g.drawEllipse (c.x - r, c.y - r, 2 * r, 2 * r, 0.8f);
-        g.setColour (Colour (0xff55544f));
-        for (int i = 0; i < 2; ++i)
-        {
-            const float a = angle + i * MathConstants<float>::halfPi;
-            g.drawLine (c.x - std::cos (a) * r * 0.65f, c.y - std::sin (a) * r * 0.65f,
-                        c.x + std::cos (a) * r * 0.65f, c.y + std::sin (a) * r * 0.65f, 1.6f);
-        }
-    }
 }
 
 // =============================================================================
@@ -120,18 +106,18 @@ void BatToggle::paintButton (Graphics& g, bool highlighted, bool)
     // mounting nut
     const auto c = b.getCentre();
     const float nr = 13.0f;
-    g.setGradientFill (ColourGradient (Colour (0xfff4f4f2), c.x - nr, c.y - nr, Colour (0xff7d7c78), c.x + nr, c.y + nr, false));
+    g.setGradientFill (ColourGradient (Colour (0xfffff2bf), c.x - nr, c.y - nr, Colour (0xff7c5a16), c.x + nr, c.y + nr, false));
     Path hex;
     hex.addPolygon (c, 6, nr, 0.0f);
     g.fillPath (hex);
-    g.setColour (Colour (0xff5d5c58));
+    g.setColour (Colour (0xff4a360b));
     g.strokePath (hex, PathStrokeType (0.8f));
     g.setColour (Colour (0xff2b2a28));
     g.fillEllipse (c.x - 5, c.y - 5, 10, 10);
 
     // bat handle (tapered chrome lever with round tip), pointing up when on
     const float dir = on ? -1.0f : 1.0f;
-    const float len = jmin (b.getHeight() * 0.5f - 2.0f, 30.0f);
+    const float len = jmin (b.getHeight() * 0.5f - 8.0f, 30.0f);
     const Point<float> tip (cx, c.y + dir * len);
     Path lever;
     lever.startNewSubPath (c.x - 3.5f, c.y);
@@ -141,10 +127,10 @@ void BatToggle::paintButton (Graphics& g, bool highlighted, bool)
     lever.closeSubPath();
     g.setColour (Colours::black.withAlpha (0.3f));
     g.fillPath (lever, AffineTransform::translation (2.0f, 3.0f));
-    g.setGradientFill (ColourGradient (Colour (0xffffffff), c.x - 5, c.y, Colour (0xff8f8f8c), c.x + 5, c.y, false));
+    g.setGradientFill (ColourGradient (Colour (0xfffff8dc), c.x - 5, c.y, Colour (0xffa47c2c), c.x + 5, c.y, false));
     g.fillPath (lever);
     g.fillEllipse (tip.x - 6.5f, tip.y - 6.5f, 13.0f, 13.0f);
-    g.setColour (Colour (0xff6d6c68));
+    g.setColour (Colour (0xff6b4e12));
     g.drawEllipse (tip.x - 6.5f, tip.y - 6.5f, 13.0f, 13.0f, 0.8f);
 
     if (highlighted)
@@ -366,44 +352,7 @@ void FacePlate::paint (Graphics& g)
 {
     const auto all = getLocalBounds().toFloat();
 
-    // ---- rack ears ----
-    const float earW = 42.0f;
-    for (auto ear : { all.withWidth (earW), all.withLeft (all.getRight() - earW) })
-    {
-        g.setGradientFill (ColourGradient (DGColours::ear.brighter (0.1f), ear.getX(), 0, DGColours::ear.darker (0.15f), ear.getRight(), 0, false));
-        g.fillRect (ear);
-        g.setColour (Colour (0xff8e8d88));
-        g.drawRect (ear, 1.0f);
-        for (float yy : { 0.22f, 0.78f })
-        {
-            const auto slot = Rectangle<float> (14.0f, 26.0f).withCentre ({ ear.getCentreX(), all.getHeight() * yy });
-            g.setColour (Colour (0xff2a2a28));
-            g.fillRoundedRectangle (slot, 7.0f);
-            g.setColour (Colours::white.withAlpha (0.4f));
-            g.drawRoundedRectangle (slot.translated (0, 1), 7.0f, 0.6f);
-        }
-    }
-
-    // ---- satin aluminium faceplate ----
-    auto panel = all.reduced (earW, 0.0f);
-    g.setGradientFill (ColourGradient (DGColours::panelTop, 0, panel.getY(), DGColours::panelBottom, 0, panel.getBottom(), false));
-    g.fillRect (panel);
-    Random rng (7);
-    for (int i = 0; i < 260; ++i) // subtle brushed grain
-    {
-        const float yy = panel.getY() + rng.nextFloat() * panel.getHeight();
-        g.setColour ((rng.nextBool() ? Colours::white : Colours::black).withAlpha (0.025f + rng.nextFloat() * 0.03f));
-        g.drawHorizontalLine ((int) yy, panel.getX(), panel.getRight());
-    }
-    g.setColour (Colours::white.withAlpha (0.55f));
-    g.drawHorizontalLine ((int) panel.getY() + 1, panel.getX(), panel.getRight());
-    g.setColour (Colours::black.withAlpha (0.25f));
-    g.drawRect (panel, 1.0f);
-
-    // screws
-    for (auto pt : { Point<float> (58, 16), Point<float> (1042, 16), Point<float> (58, 409), Point<float> (1042, 409),
-                     Point<float> (550, 409), Point<float> (550, 16) })
-        drawScrew (g, pt, 6.0f, pt.x * 0.013f);
+    panelCache.draw (g, all, 7);
 
     // ---- Dead Gold branding (top-left) ----
     {
@@ -411,7 +360,7 @@ void FacePlate::paint (Graphics& g)
         g.setColour (DGColours::ink);
         g.setFont (legend (30.0f, true, 0.04f));
         g.drawText ("DEAD GOLD", brand.removeFromTop (34), Justification::centredLeft);
-        g.setColour (DGColours::goldDeep);
+        g.setColour (DGColours::engraveDeep);
         g.setFont (legend (11.0f, true, 0.65f));
         g.drawText ("PLUGINS", brand.removeFromTop (14), Justification::centredLeft);
 
@@ -419,10 +368,11 @@ void FacePlate::paint (Graphics& g)
         Path slash;
         slash.startNewSubPath (250, 70);
         slash.lineTo (282, 34);
-        g.setColour (DGColours::gold);
+        g.setColour (DGColours::ink);
         g.strokePath (slash, PathStrokeType (3.0f));
-        g.setColour (DGColours::goldDeep);
         g.fillRect (Rectangle<float> (78, 80, 330, 2.0f));
+        g.setColour (DGColours::engraveLight);
+        g.fillRect (Rectangle<float> (78, 82, 330, 0.8f));
 
         g.setColour (DGColours::ink);
         g.setFont (legend (11.0f, true, 0.3f));
@@ -502,15 +452,15 @@ void FacePlate::paint (Graphics& g)
 
 // =============================================================================
 GoldOptoAudioProcessorEditor::GoldOptoAudioProcessorEditor (GoldOptoAudioProcessor& p)
-    : AudioProcessorEditor (&p), proc (p), plate (p)
+    : AudioProcessorEditor (&p), proc (p), rack (p)
 {
-    addAndMakeVisible (plate);
+    addAndMakeVisible (rack);
 
     setResizable (true, true);
-    setResizeLimits (FacePlate::baseW / 2, FacePlate::baseH / 2, FacePlate::baseW * 2, FacePlate::baseH * 2);
+    setResizeLimits (Rack::baseW / 2, Rack::baseH / 2, Rack::baseW * 2, Rack::baseH * 2);
     if (auto* c = getConstrainer())
-        c->setFixedAspectRatio ((double) FacePlate::baseW / (double) FacePlate::baseH);
-    setSize (FacePlate::baseW, FacePlate::baseH);
+        c->setFixedAspectRatio ((double) Rack::baseW / (double) Rack::baseH);
+    setSize (Rack::baseW * 9 / 10, Rack::baseH * 9 / 10);   // fits a 13" laptop screen
 
     lastTime = Time::getMillisecondCounterHiRes();
     startTimerHz (60);
@@ -523,9 +473,9 @@ void GoldOptoAudioProcessorEditor::paint (Graphics& g)
 
 void GoldOptoAudioProcessorEditor::resized()
 {
-    const float scale = (float) getWidth() / (float) FacePlate::baseW;
-    plate.setBounds (0, 0, FacePlate::baseW, FacePlate::baseH);
-    plate.setTransform (AffineTransform::scale (scale));
+    const float scale = (float) getWidth() / (float) Rack::baseW;
+    rack.setBounds (0, 0, Rack::baseW, Rack::baseH);
+    rack.setTransform (AffineTransform::scale (scale));
 }
 
 void GoldOptoAudioProcessorEditor::timerCallback()
@@ -546,5 +496,6 @@ void GoldOptoAudioProcessorEditor::timerCallback()
 
     // VU-style ballistics (~300 ms to 99 %)
     needle += (target - needle) * (1.0f - std::exp (-dt / 0.065f));
-    plate.vu.setNeedle (needle, mode == GoldOptoAudioProcessor::meterGainReduction, powered);
+    rack.plate.vu.setNeedle (needle, mode == GoldOptoAudioProcessor::meterGainReduction, powered);
+    rack.top.timerTick (dt);
 }
