@@ -75,7 +75,7 @@ PKG="$OUT/Gold Opto $VERSION Installer.pkg"
 SIGN_ARGS=()
 [[ -n "${DG_INSTALLER_SIGN_ID:-}" ]] && SIGN_ARGS=(--sign "$DG_INSTALLER_SIGN_ID" --timestamp)
 productbuild --distribution "$WORK/distribution.xml" --resources "$WORK/res" \
-             --package-path "$WORK" "${SIGN_ARGS[@]}" "$PKG"
+             --package-path "$WORK" ${SIGN_ARGS[@]+"${SIGN_ARGS[@]}"} "$PKG"   # bash 3.2-safe empty array
 
 if [[ -n "${DG_NOTARY_APPLE_ID:-}" && -n "${DG_INSTALLER_SIGN_ID:-}" ]]; then
   xcrun notarytool submit "$PKG" --apple-id "$DG_NOTARY_APPLE_ID" --team-id "$DG_NOTARY_TEAM_ID" \
