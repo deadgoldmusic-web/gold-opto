@@ -48,6 +48,8 @@ struct Biquad
     void setHighPass (double freq, double q, double sr) noexcept { design (freq, q, sr, true); }
     void setLowPass  (double freq, double q, double sr) noexcept { design (freq, q, sr, false); }
     void reset() noexcept { z1 = z2 = 0; }
+    bool isIdle() const noexcept { return z1 == 0.0f && z2 == 0.0f; } // NOLINT exact
+    void snapIfSettled() noexcept { if (std::abs (z1) < 1.0e-9f && std::abs (z2) < 1.0e-9f) z1 = z2 = 0.0f; }
 
     void setPeak (double freq, double q, double gainDb, double sr) noexcept
     {

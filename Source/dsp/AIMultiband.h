@@ -111,8 +111,19 @@ public:
         float yl = l, yr = r;
         for (int b = 0; b < kBands; ++b)
         {
-            yl = eq[0][b].process (yl);
-            if (stereo) yr = eq[1][b].process (yr);
+            // A section at exactly 0 dB is the identity. Once its memory has
+            // settled to zero it is skipped, so the idle engine is bit-exact on
+            // every CPU/compiler (FMA contraction on ARM would otherwise leave
+            // ~1e-5 residue).
+            const bool unity = band[b].appliedDb == 0.0f; // NOLINT exact
+            for (int ch = 0; ch < (stereo ? 2 : 1); ++ch)
+            {
+                auto& f = eq[ch][b];
+                float& y = ch == 0 ? yl : yr;
+                if (unity && f.isIdle()) continue;
+                y = f.process (y);
+                if (unity) f.snapIfSettled();
+            }
         }
         if (! stereo) yr = yl;
 
